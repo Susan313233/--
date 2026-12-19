@@ -3,298 +3,119 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Live Story Chain — 全班共創 AI 故事接力板：《健美達人玉米：老婆逃亡計畫》</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <title>Live Story Chain — 《健美達人玉米：老婆逃亡計畫》</title>
   <link rel="stylesheet" href="style.css" />
 </head>
-<body class="pb-12">
-
-  <!-- 頂部導覽列 -->
-  <header class="sticky top-0 z-30 glass border-b border-yellow-400/20 px-4 py-3">
-    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-yellow-400 via-orange-400 to-rose-500 flex items-center justify-center text-2xl shadow-lg">
-          🌽
-        </div>
-        <div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <h1 class="text-lg sm:text-xl font-black tracking-tight bg-gradient-to-r from-yellow-300 via-rose-300 to-emerald-300 bg-clip-text text-transparent">
-              Live Story Chain
-            </h1>
-            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/30">
-              水果八點檔／家庭倫理／復仇喜劇
-            </span>
-            <span id="syncModeBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-300 border border-slate-400/30">
-              連線偵測中…
-            </span>
-          </div>
-          <p class="text-xs text-slate-300">全班共創 AI 故事接力板 — 《健美達人玉米：老婆逃亡計畫》</p>
-        </div>
-      </div>
-
-      <div class="flex items-center flex-wrap gap-2">
-        <button type="button" onclick="openModal('qrModal')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 transition flex items-center gap-1.5">
-          📱 掃碼連線
-        </button>
-        <button type="button" onclick="openModal('castModal')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-pink-500/20 hover:bg-pink-500/30 text-pink-200 border border-pink-400/30 transition flex items-center gap-1.5">
-          🎭 角色設定
-        </button>
-        <button type="button" onclick="openModal('scriptModal')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/30 transition flex items-center gap-1.5">
-          📜 官方劇本 (10集)
-        </button>
-        <button type="button" onclick="simulateClassRush()" id="rushBtn" class="px-3.5 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-yellow-400 to-orange-500 text-slate-950 hover:brightness-110 transition shadow-lg flex items-center gap-1.5">
-          🚀 模擬 80 位同學搶接
-        </button>
-      </div>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="badge">水果八點檔 × 80 人共創 AI 劇場</div>
+      <h1>Live Story Chain</h1>
+      <p>《健美達人玉米：老婆逃亡計畫》｜家庭倫理／復仇喜劇接力板</p>
+    </div>
+    <div class="actions">
+      <button id="btnSim" class="btn btn-accent">🚀 模擬 80 位同學搶接</button>
+      <button id="btnFallbackDemo" class="btn">🥚 測試保底彩蛋</button>
+      <button id="btnCast" class="btn">角色設定集</button>
+      <button id="btnScript" class="btn">完整官方劇本</button>
+      <button id="btnQR" class="btn">QR Code 連線</button>
+      <button id="btnReset" class="btn btn-ghost">重置</button>
     </div>
   </header>
 
-  <!-- 提示 Toast -->
-  <div id="toast" class="fixed top-20 right-4 z-50 hidden max-w-sm px-4 py-3 rounded-2xl shadow-2xl border text-sm font-bold transition-all"></div>
-
-  <!-- 主內容區 -->
-  <main class="max-w-7xl mx-auto px-4 pt-6 space-y-6">
-
-    <!-- 故事開頭卡片 + 三大核心機制狀態 -->
-    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <div class="lg:col-span-2 glass rounded-3xl p-5 border border-yellow-400/25 relative overflow-hidden">
-        <div class="absolute -right-6 -top-6 text-8xl opacity-10 select-none pointer-events-none">🍑</div>
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <span class="text-xs font-black tracking-widest uppercase text-yellow-300">第一集開場白 · 故事起點</span>
-          <span class="text-xs text-slate-400">每句限 20 字 · 滿 20 句自動打包生成短片</span>
-        </div>
-        <p class="text-base sm:text-lg font-bold leading-relaxed text-white">
-          「老婆！來！今天我特別幫妳準備了大餐！」控制狂<span class="text-yellow-300">健美達人玉米</span>把桌上堆滿食物。
-          <span class="text-rose-300">水蜜桃</span>低下頭偷偷握緊拳頭：「我一定要離開這個地方，去健身房變強，把玉米關進小黑屋！」
-        </p>
-      </div>
-
-      <div class="glass rounded-3xl p-5 flex flex-col justify-between gap-3">
-        <div class="text-xs font-black tracking-widest text-emerald-300">三大核心機制即時運作中</div>
-        <div class="grid grid-cols-3 gap-2 text-center">
-          <div class="rounded-2xl bg-white/5 border border-white/10 p-2.5">
-            <div class="text-lg">⚡</div>
-            <div class="text-[11px] font-bold text-slate-200 mt-0.5">1 秒防連點</div>
-            <div class="text-[10px] text-emerald-300" id="cooldownLabel">就緒</div>
-          </div>
-          <div class="rounded-2xl bg-white/5 border border-white/10 p-2.5">
-            <div class="text-lg">♾️</div>
-            <div class="text-[11px] font-bold text-slate-200 mt-0.5">無限切分</div>
-            <div class="text-[10px] text-yellow-300">20 句/章</div>
-          </div>
-          <div class="rounded-2xl bg-white/5 border border-white/10 p-2.5">
-            <div class="text-lg">🛡️</div>
-            <div class="text-[11px] font-bold text-slate-200 mt-0.5">亂碼過濾</div>
-            <div class="text-[10px] text-rose-300">已攔截 <span id="blockedCount">0</span></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 章節分頁標籤 + 動態進度條 -->
-    <section class="glass rounded-3xl p-4 sm:p-5 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div id="chapterTabs" class="flex flex-wrap items-center gap-2"></div>
-        <div id="activeChapterBadge" class="text-xs font-bold px-3 py-1 rounded-full bg-white/10 text-slate-200"></div>
-      </div>
-
-      <!-- 動態進度條 -->
-      <div class="space-y-1.5">
-        <div class="flex items-center justify-between text-xs font-bold">
-          <span id="progressText" class="text-yellow-300">第一章：0 / 20 句</span>
-          <span id="statusText" class="text-slate-300">開放全班搶接中…</span>
-        </div>
-        <div class="w-full h-3.5 rounded-full bg-white/10 overflow-hidden p-0.5">
-          <div id="progressBar" class="h-full rounded-full bg-gradient-to-r from-yellow-400 via-rose-400 to-emerald-400 transition-all duration-300" style="width: 0%"></div>
-        </div>
-      </div>
-
-      <!-- 若此章節已生成 AI 短片，顯示劇場播放橫幅 -->
-      <div id="theaterBanner" class="hidden rounded-2xl bg-gradient-to-r from-yellow-500/20 via-rose-500/20 to-emerald-500/20 border border-yellow-400/50 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <span class="text-3xl">🎬</span>
-          <div>
-            <div class="font-black text-yellow-300 text-sm sm:text-base" id="theaterBannerTitle">第一章 AI 八點檔短片已生成完畢！</div>
-            <div class="text-xs text-slate-200">已自動完成「起、承、轉、合」劇情順稿、插畫轉譯、TTS 語音旁白與動態轉場。</div>
-          </div>
-        </div>
-        <button type="button" onclick="openTheater(selectedChapterIndex)" class="px-5 py-2.5 rounded-xl font-black text-sm bg-yellow-400 hover:bg-yellow-300 text-slate-950 gold-glow transition">
-          ▶ 播放 AI 劇場
-        </button>
-      </div>
-
-      <!-- 若背景生成中 -->
-      <div id="generatingBanner" class="hidden rounded-2xl bg-indigo-500/20 border border-indigo-400/40 p-4 flex items-center gap-3">
-        <div class="w-6 h-6 border-2 border-yellow-400 border-t-transparent rounded-full animate-spin"></div>
+  <main class="container">
+    <section class="card status-card">
+      <div class="status-grid">
         <div>
-          <div class="font-bold text-indigo-200 text-sm">AI 總編輯正在背景順稿並合成動態短片…</div>
-          <div class="text-xs text-slate-300">同學已可無縫切換至下一章繼續接力，全程無需人工操作！</div>
+          <div class="label">目前章節進度</div>
+          <div id="chapterTitle" class="title-lg">第一章：進行中</div>
+        </div>
+        <div class="status-pills">
+          <span id="onlineBadge" class="pill">👥 線上模擬：80 人</span>
+          <span id="soundBadge" class="pill">🎵 音效：開</span>
+          <span id="progressText" class="pill pill-gold">0 / 20 句</span>
         </div>
       </div>
+
+      <div class="progress-bar">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+
+      <div class="chapter-meta">
+        <span id="aiStatusText">狀態：等待全班接力中（滿 20 句自動鎖定並觸發 AI 腦補）</span>
+        <span id="cooldownStatus">冷卻：就緒</span>
+      </div>
+
+      <div id="chapterTabs" class="tabs"></div>
     </section>
 
-    <!-- 雙欄：即時接力輸入區 + 句子滾動牆 -->
-    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <!-- 左側：輸入面板 -->
-      <div class="lg:col-span-5 glass rounded-3xl p-5 flex flex-col gap-4 h-fit">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-black text-white">✍️ 搶接下一句劇情</h2>
-          <span class="text-xs text-slate-400">限 20 字以內</span>
-        </div>
-
-        <div class="space-y-2">
-          <label class="text-xs font-bold text-slate-300">選擇暱稱／角色視角</label>
-          <input id="nicknameInput" type="text" maxlength="12" value="吃瓜同學"
-            class="w-full px-3.5 py-2 rounded-xl bg-white/5 border border-white/15 focus:border-yellow-400 outline-none text-sm" />
-        </div>
-
-        <div class="space-y-2">
-          <div class="flex justify-between items-center text-xs font-bold text-slate-300">
-            <label for="storyInput">下一句劇情（會進行亂碼與刷屏攔截）</label>
-            <div class="flex items-center gap-2">
-              <button type="button" id="randomLineBtn" onclick="generateRandomLine()"
-                class="px-2 py-0.5 rounded-lg bg-yellow-400/15 hover:bg-yellow-400/30 text-yellow-300 border border-yellow-400/30 transition text-[11px]">
-                🎲 隨機生成
-              </button>
-              <span id="charCounter" class="text-yellow-300">0 / 20</span>
-            </div>
-          </div>
-          <textarea id="storyInput" rows="3" maxlength="20"
-            placeholder="例如：水蜜桃偷塞啞鈴進玉米的便當！"
-            class="w-full px-3.5 py-2.5 rounded-2xl bg-white/5 border border-white/15 focus:border-yellow-400 outline-none text-sm resize-none"></textarea>
-          <div id="filterError" class="hidden text-xs font-bold text-rose-400 bg-rose-500/10 border border-rose-400/30 rounded-xl px-3 py-2"></div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <button type="button" onclick="generateRandomLine()"
-            class="py-3 rounded-2xl font-black text-xs sm:text-sm bg-white/10 hover:bg-white/20 text-yellow-300 border border-yellow-400/30 transition">
-            🎲 隨機生成一句
-          </button>
-          <button id="submitBtn" type="button" onclick="submitLine()"
-            class="sm:col-span-2 py-3 rounded-2xl font-black text-sm bg-gradient-to-r from-rose-500 via-orange-400 to-yellow-400 text-slate-950 hover:brightness-110 transition shadow-lg">
-            送出接力句子 🚀
-          </button>
-        </div>
-
-        <!-- 快速靈感標籤 -->
-        <div class="space-y-2 pt-2 border-t border-white/10">
-          <div class="text-[11px] font-bold text-slate-400">點我快速填入八點檔靈感：</div>
-          <div class="flex flex-wrap gap-1.5">
-            <button type="button" onclick="fillSample('青瓜教練突然從窗戶破窗而入！')" class="text-[11px] px-2.5 py-1 rounded-lg bg-white/5 hover:bg-emerald-500/20 border border-white/10 transition">青瓜破窗救人</button>
-            <button type="button" onclick="fillSample('玉米哭喊：妳竟敢背著我練深蹲！')" class="text-[11px] px-2.5 py-1 rounded-lg bg-white/5 hover:bg-yellow-500/20 border border-white/10 transition">玉米崩潰控訴</button>
-            <button type="button" onclick="fillSample('草莓拿著求救信衝進健身房！')" class="text-[11px] px-2.5 py-1 rounded-lg bg-white/5 hover:bg-rose-500/20 border border-white/10 transition">草莓求救</button>
-            <button type="button" onclick="fillSample('1111111')" class="text-[11px] px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border border-rose-400/20 transition">測亂碼: 1111111</button>
-            <button type="button" onclick="fillSample('哈哈哈')" class="text-[11px] px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 text-rose-300 border border-rose-400/20 transition">測刷屏: 哈哈哈</button>
-          </div>
-        </div>
+    <section class="card composer-card">
+      <div class="prompt-bar">
+        <span class="prompt-label">💡 沒靈感嗎？</span>
+        <button type="button" id="btnRandomLine" class="btn btn-accent btn-sm">🎲 隨機出一句</button>
       </div>
 
-      <!-- 右側：即時滾動接力牆 -->
-      <div class="lg:col-span-7 glass rounded-3xl p-5 flex flex-col gap-3 min-h-[420px] max-h-[560px]">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-black text-white">💬 即時接力滾動牆</h2>
-          <span id="liveStatusText" class="text-xs text-emerald-300 flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> 同步連線中
-          </span>
-        </div>
-        <div id="storyFeed" class="flex-1 overflow-y-auto pr-1 space-y-2.5"></div>
+      <div id="chapterBanner" class="chapter-banner hidden"></div>
+
+      <form id="storyForm" class="input-row">
+        <input
+          type="text"
+          id="lineInput"
+          maxlength="20"
+          placeholder="接力輸入下一句劇情（20 字以內，或點「隨機出一句」）"
+          autocomplete="off"
+        />
+        <span id="charCount" class="char-count">0/20</span>
+        <button type="submit" id="sendBtn" class="btn btn-primary">送出接力</button>
+      </form>
+      <p id="toast" class="toast"></p>
+    </section>
+
+    <section class="card feed-card">
+      <div class="feed-header">
+        <h2>即時故事接力牆</h2>
+        <div class="filter-info">1 秒防連點｜攔截空白／標點／純數字／重複刷屏</div>
       </div>
+      <div id="storyFeed" class="story-feed"></div>
     </section>
   </main>
 
-  <!-- ==================== Modal 1: QR Code 掃碼連線 ==================== -->
-  <div id="qrModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="glass rounded-3xl max-w-sm w-full p-6 text-center space-y-4 border border-yellow-400/30 animate-pop">
-      <h3 class="text-lg font-black text-yellow-300">📱 手機掃碼加入接力</h3>
-      <p class="text-xs text-slate-300">課堂展示時，同學掃描此 QR Code 即可同時連線搶接！</p>
-      <div class="bg-white p-4 rounded-2xl inline-block mx-auto shadow-xl">
-        <img id="qrCodeImage" alt="QR Code" class="w-40 h-40 object-contain" />
+  <!-- 全螢幕 AI 劇場播放器 -->
+  <div id="theaterModal" class="modal hidden">
+    <div class="theater-box">
+      <button id="closeTheater" class="close-btn" aria-label="關閉">✕</button>
+      <div class="theater-top">
+        <span id="theaterChapterLabel">第 1 章 AI 故事劇場</span>
+        <span id="theaterModeTag" class="tag">起・承・轉・合自動順稿</span>
       </div>
-      <div id="shareUrlText" class="text-[11px] font-mono text-slate-400 break-all"></div>
-      <button type="button" onclick="closeModal('qrModal')" class="w-full py-2.5 rounded-xl font-bold bg-white/15 hover:bg-white/25 transition text-sm">關閉視窗</button>
-    </div>
-  </div>
 
-  <!-- ==================== Modal 2: 角色介紹 ==================== -->
-  <div id="castModal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="glass rounded-3xl max-w-2xl w-full p-6 space-y-4 border border-pink-400/30 max-h-[90vh] overflow-y-auto animate-pop">
-      <div class="flex items-center justify-between">
-        <h3 class="text-lg font-black text-pink-300">🎭 主要角色介紹</h3>
-        <button type="button" onclick="closeModal('castModal')" class="text-slate-400 hover:text-white text-xl">✕</button>
+      <div class="theater-stage">
+        <div id="theaterVisual" class="theater-visual"></div>
+        <div class="theater-overlay">
+          <div id="theaterActTitle" class="act-title"></div>
+          <div id="theaterSubtitle" class="theater-subtitle"></div>
+        </div>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div class="rounded-2xl p-4 bg-yellow-500/10 border border-yellow-400/30">
-          <div class="text-3xl mb-1">🌽💪</div>
-          <div class="font-black text-yellow-300">健美達人玉米</div>
-          <p class="text-xs text-slate-200 mt-1 leading-relaxed">水蜜桃的丈夫，外表健壯、熱愛健身，實際上是控制狂。為了把老婆留在身邊，不斷逼水蜜桃吃東西。</p>
-        </div>
-        <div class="rounded-2xl p-4 bg-rose-500/10 border border-rose-400/30">
-          <div class="text-3xl mb-1">🍑🔥</div>
-          <div class="font-black text-rose-300">水蜜桃</div>
-          <p class="text-xs text-slate-200 mt-1 leading-relaxed">玉米的老婆，長期受到控制，暗中計畫逃離玉米，重新找回自由。</p>
-        </div>
-        <div class="rounded-2xl p-4 bg-emerald-500/10 border border-emerald-400/30">
-          <div class="text-3xl mb-1">🥒🏋️</div>
-          <div class="font-black text-emerald-300">青瓜教練</div>
-          <p class="text-xs text-slate-200 mt-1 leading-relaxed">健身房教練，協助水蜜桃訓練，後來成為水蜜桃的丈夫。</p>
-        </div>
-        <div class="rounded-2xl p-4 bg-red-500/10 border border-red-400/30">
-          <div class="text-3xl mb-1">🍓🆘</div>
-          <div class="font-black text-red-300">草莓</div>
-          <p class="text-xs text-slate-200 mt-1 leading-relaxed">後來遇到水蜜桃的求助者，意外捲入玉米的陷阱。</p>
-        </div>
+
+      <div class="theater-controls">
+        <button id="prevScene" class="btn">⏮ 上一段</button>
+        <button id="playPauseTheater" class="btn btn-accent">⏸ 暫停</button>
+        <span id="sceneIndicator">1 / 4</span>
+        <button id="nextScene" class="btn btn-primary">下一段 ⏭</button>
+        <button id="toggleTTS" class="btn">🔊 旁白：開</button>
       </div>
     </div>
   </div>
 
-  <!-- ==================== Modal 3: 官方完整劇本 ==================== -->
-  <div id="scriptModal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="glass rounded-3xl max-w-3xl w-full p-6 flex flex-col max-h-[88vh] border border-emerald-400/30 animate-pop">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="text-lg font-black text-emerald-300">📜 正式劇本：《健美達人玉米：老婆逃亡計畫》</h3>
-        <button type="button" onclick="closeModal('scriptModal')" class="text-slate-400 hover:text-white text-xl">✕</button>
-      </div>
-      <div id="officialScriptContent" class="overflow-y-auto pr-2 space-y-4 text-sm leading-relaxed text-slate-200"></div>
+  <!-- 資訊彈窗 -->
+  <div id="infoModal" class="modal hidden">
+    <div class="info-box">
+      <button id="closeInfo" class="close-btn" aria-label="關閉">✕</button>
+      <h2 id="infoTitle"></h2>
+      <div id="infoBody" class="info-body"></div>
     </div>
   </div>
 
-  <!-- ==================== Modal 4: 沉浸式全螢幕 AI 故事劇場播放器 ==================== -->
-  <div id="theaterModal" class="fixed inset-0 z-50 hidden bg-black flex flex-col">
-    <div class="flex items-center justify-between px-5 py-3 bg-gradient-to-b from-black/90 to-transparent z-10">
-      <div class="flex items-center gap-3">
-        <span class="px-2.5 py-0.5 rounded-full bg-yellow-400 text-slate-950 text-xs font-black">AI 劇場</span>
-        <span id="theaterTitle" class="font-black text-sm sm:text-base text-white"></span>
-      </div>
-      <div class="flex items-center gap-2">
-        <button type="button" onclick="toggleTTS()" id="ttsBtn" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold">
-          🔊 旁白：開
-        </button>
-        <button type="button" onclick="closeTheater()" class="px-3 py-1.5 rounded-lg bg-rose-500/80 hover:bg-rose-500 text-xs font-bold">
-          ✕ 離開劇場
-        </button>
-      </div>
-    </div>
-
-    <div class="flex-1 relative flex items-center justify-center overflow-hidden px-4">
-      <div id="theaterSceneArt" class="w-full max-w-4xl aspect-video rounded-3xl overflow-hidden border border-yellow-400/30 shadow-2xl relative flex items-center justify-center bg-slate-900"></div>
-      <div class="absolute bottom-6 left-1/2 -translate-x-1/2 w-[92%] max-w-3xl bg-black/80 backdrop-blur-md border border-yellow-400/40 rounded-2xl px-5 py-3.5 text-center shadow-2xl">
-        <div id="theaterActLabel" class="text-[11px] font-black tracking-widest text-yellow-300 mb-1"></div>
-        <p id="theaterSubtitle" class="text-base sm:text-xl font-bold text-white leading-relaxed min-h-[2.8rem]"></p>
-      </div>
-    </div>
-
-    <div class="px-6 py-4 bg-gradient-to-t from-black/95 to-transparent flex items-center justify-between gap-4">
-      <div class="flex items-center gap-2">
-        <button type="button" onclick="prevSlide()" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold">⏮ 上一幕</button>
-        <button type="button" onclick="nextSlide()" class="px-4 py-1.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 text-xs font-black">下一幕 ⏭</button>
-      </div>
-      <div id="theaterDots" class="flex items-center gap-2"></div>
-      <span id="theaterSlideCounter" class="text-xs font-mono text-slate-300">1 / 4</span>
-    </div>
-  </div>
-
-  <!-- 改用 module 以便直接載入 Firebase SDK -->
   <script type="module" src="script.js"></script>
 </body>
 </html>

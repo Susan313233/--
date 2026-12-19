@@ -1,754 +1,475 @@
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getDatabase,
   ref,
   onValue,
+  set,
   runTransaction
-} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 
-// ==================== Firebase 設定區（請填入你的專案金鑰） ====================
+const MAX_LINES = 20;
+const COOLDOWN_MS = 1000;
+const ROOM_PATH = "rooms/live-story-chain-80/state";
+
 const firebaseConfig = {
-  apiKey: 'YOUR_API_KEY',
-  authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
-  databaseURL: 'https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com',
-  projectId: 'YOUR_PROJECT_ID',
-  storageBucket: 'YOUR_PROJECT_ID.appspot.com',
-  messagingSenderId: 'YOUR_SENDER_ID',
-  appId: 'YOUR_APP_ID'
+  apiKey: "AIzaSyAtCQLbk2f14U3KwUaiWRryGTBoQ8DKJi4",
+  authDomain: "fruit-8e925.firebaseapp.com",
+  databaseURL: "https://fruit-8e925-default-rtdb.firebaseio.com",
+  projectId: "fruit-8e925",
+  storageBucket: "fruit-8e925.firebasestorage.app",
+  messagingSenderId: "530490375770",
+  appId: "1:530490375770:web:da0805db6b08b7b14c2263",
+  measurementId: "G-TNMET0NN23"
 };
 
-const isFirebaseConfigured =
-  firebaseConfig.apiKey &&
-  !firebaseConfig.apiKey.includes('YOUR_') &&
-  firebaseConfig.databaseURL &&
-  !firebaseConfig.databaseURL.includes('YOUR_');
+const SEED_TEXT =
+  "玉米坐在沙發上，桌上擺滿大餐，微笑看著水蜜桃：「老婆！今天我特別幫妳準備了大餐，妳哪裡都不准去！」";
 
-const urlParams = new URLSearchParams(window.location.search);
-const ROOM_ID = urlParams.get('room') || 'corn-peach';
-
-// ==================== 狀態管理 ====================
-const MAX_LINES = 20;
-const defaultChapters = () => ([
-  {
-    id: 1,
-    title: '第一章',
-    status: 'open', // open | generating | ready
-    lines: [],
-    aiScenes: null,
-    summary: ''
-  }
-]);
-
-let chapters = defaultChapters();
-let selectedChapterIndex = 0;
-let cooldownActive = false;
-let blockedCount = 0;
-let lastRandomLine = '';
-
-// 本地多分頁同步備援（未設定 Firebase 時使用）
-const SYNC_CHANNEL_NAME = `live_story_chain_${ROOM_ID}_v1`;
-const STORAGE_KEY = `live_story_chain_state_${ROOM_ID}_v1`;
-const tabId = 'tab_' + Math.random().toString(36).slice(2, 9);
-const syncChannel = ('BroadcastChannel' in window) ? new BroadcastChannel(SYNC_CHANNEL_NAME) : null;
-let syncVersion = 0;
-let cloudDb = null;
-let roomRef = null;
-const activeGenerationTimers = new Map();
-
-// 劇場播放器狀態
-let theaterSlides = [];
-let currentSlideIdx = 0;
-let typewriterTimer = null;
-let ttsEnabled = true;
-
-// 官方 10 集劇本資料
-const OFFICIAL_SCRIPT = [
-  { ep: '第一集：控制狂丈夫', text: '玉米家中客廳，桌上擺滿食物。玉米：「老婆！來！今天我特別幫妳準備了大餐！」水蜜桃：「可是我想出去工作……」玉米臉色一變：「待在家裡陪我就好了！」水蜜桃內心：「我一定要想辦法離開這個地方！」' },
-  { ep: '第二集：超市求職失敗', text: '水蜜桃偷偷到超市應徵店員，卻被告知沒有適合的職缺。她失落離開：「連工作都找不到，我到底該怎麼辦……」' },
-  { ep: '第三集：神祕的青瓜教練', text: '水蜜桃走進健身房遇見青瓜教練，激動喊出：「教練！我一定要在一個月內變得足夠強壯，把玉米關進小黑屋！」青瓜：「放心！我會幫助妳！」' },
-  { ep: '第四集：玉米發現秘密', text: '玉米發現水蜜桃每天偷偷出門去健身房，憤怒地將她困在家中：「從今天開始，妳哪裡都不准去！」' },
-  { ep: '第五集：青瓜的營救計畫', text: '青瓜潛入玉米家救出水蜜桃，雙方爆發衝突。青瓜制服玉米：「現在換你體會被控制的感覺了！」兩人將玉米關進小黑屋並強迫餵食。' },
-  { ep: '第六集：一個月後的復仇', text: '一個月後玉米變得臃腫求饒。水蜜桃冷漠宣告：「從今天之後，我們再無瓜葛。」轉身頭也不回地離開。' },
-  { ep: '第七集：兩年後的幸福生活', text: '兩年後，水蜜桃與青瓜結婚並育有一子，在健身房過著自由幸福的日子。' },
-  { ep: '第八集：草莓的求救', text: '草莓慌張跑進健身房求救：「我三個月後要把玉米關進小黑屋！」水蜜桃與青瓜震驚：「怎麼又是他？！」' },
-  { ep: '第九集：玉米的陷阱', text: '三人來到玉米家算帳，卻中了玉米的圈套，大門反鎖，水蜜桃、青瓜和草莓全部被囚禁。' },
-  { ep: '第十集：最後的救援', text: '水蜜桃與青瓜的兒子機警打電話報警，警察破門逮捕玉米，成功救出三人，迎來幸福團聚。' },
-  { ep: '最終幕：邪惡的微笑', text: '監獄裡，玉米默默開始鍛鍊，抬起頭露出邪惡笑容：「你們以為……這樣就結束了嗎？等著吧……我一定會回來的。」(全劇終？)' }
+const FALLBACK_EASTER_EGG_SCENES = [
+  { act: "保底彩蛋・起", color: "#ffd43b", accent: "#ff7597", label: "🌽 健身房突襲", text: "全班都在亂打？保底彩蛋啟動！玉米舉著 200 公斤啞鈴衝進客廳，卻發現水蜜桃早已把餐桌換成蛋白粉。" },
+  { act: "保底彩蛋・承", color: "#40c057", accent: "#ffd43b", label: "🥒 青瓜神救援", text: "青瓜教練吹響哨子大喊：「深蹲救婚姻！」一把扛起水蜜桃翻出窗外。" },
+  { act: "保底彩蛋・轉", color: "#fa5252", accent: "#ff7597", label: "🍓 草莓反轉陷阱", text: "草莓拿著放大鏡卻踩進玉米的滷肉飯陷阱，全場瞬間笑翻。" },
+  { act: "保底彩蛋・合", color: "#b197fc", accent: "#ffd43b", label: "😈 監獄伏筆", text: "警笛聲響起後，玉米在監獄裡默默做伏地挺身，低語：「下次我會準備宵夜。」" }
 ];
 
-// 模擬 80 位同學搶接的八點檔幽默台詞池
-const RUSH_POOL = [
-  ['小華', '玉米端出十碗滷肉飯逼吃！'],
-  ['阿強', '水蜜桃趁機躲進衣櫃換運動服'],
-  ['美玲', '青瓜教練在樓下吹哨子暗號'],
-  ['大明', '水蜜桃從二樓綁床單滑降逃跑'],
-  ['小美', '玉米舉起啞鈴追了出來大喊'],
-  ['俊傑', '草莓突然騎著電動滑板車救援'],
-  ['詩涵', '三人躲進超市倉庫避風頭'],
-  ['志豪', '玉米買光整條街的雞胸肉'],
-  ['雅婷', '青瓜開始教水蜜桃極限深蹲'],
-  ['建宏', '水蜜桃一拳打穿沙包震驚全場'],
-  ['欣怡', '一個月後肌肉水蜜桃霸氣回歸'],
-  ['宗翰', '玉米嚇得手上的蛋白粉灑滿地'],
-  ['佳蓉', '青瓜反鎖大門開啟小黑屋模式'],
-  ['承翰', '水蜜桃冷笑：現在換你吃大餐！'],
-  ['宜臻', '玉米淚崩：我再也不當控制狂了'],
-  ['柏宇', '草莓感動到在旁邊狂拍手'],
-  ['宥辰', '警笛聲突然在屋外大作'],
-  ['品妤', '原來是兒子機警打電話報警了'],
-  ['冠宇', '警察把臃腫的玉米帶走關起來'],
-  ['思穎', '玉米在獄中神秘一笑準備復出']
-];
-
-// 卡關急救用：隨機生成接力句池（皆 <= 20 字）
 const RANDOM_LINE_POOL = [
-  '玉米把蛋白粉當調味料撒滿整桌！',
-  '水蜜桃偷偷把啞鈴藏進抱枕套裡。',
-  '青瓜教練吹哨子呼叫空中支援！',
-  '超市店員：抱歉，只徵會深蹲的。',
-  '玉米：妳敢出門，我就煮十鍋粥！',
-  '水蜜桃用湯匙挖出逃生地道了！',
-  '草莓衝進健身房喊：救命啊玉米！',
-  '小黑屋裡飄出烤地瓜的香味……',
-  '兒子打給警察：我爸又在逼吃飯！',
-  '玉米在監獄做伏地挺身冷笑一聲。',
-  '青瓜一記過肩摔把玉米定在牆上！',
-  '水蜜桃戴上墨鏡：今天換我當老大！'
+  "水蜜桃把啞鈴藏進滷肉飯",
+  "玉米逼吃十碗水煮蛋！",
+  "青瓜教練破窗救妻",
+  "草莓拿湯匙衝進陷阱",
+  "超市主管說只缺水蜜桃",
+  "玉米被關小黑屋狂吃",
+  "兒子秒撥 110 報警",
+  "監獄裡玉米偷練二頭肌",
+  "大餐突然變成蛋白粉",
+  "青瓜吹哨喊深蹲反擊",
+  "門鎖喀擦一聲關上了",
+  "黑屏前玉米眨了眨眼",
+  "玉米大喊：不吃就罰深蹲！",
+  "青瓜教練從天花板垂降",
+  "水蜜桃帥氣關上小黑屋門",
+  "兩年後健身房改名青瓜館",
+  "玉米開門笑：歡迎光臨陷阱",
+  "警車包圍玉米家客廳！",
+  "玉米戴手銬還在練二頭肌",
+  "導演喊卡：加拍番外篇"
 ];
 
-// ==================== 同步層（Firebase 優先，本地多分頁備援） ====================
-function setSyncBadge(mode, text) {
-  const badge = document.getElementById('syncModeBadge');
-  const liveText = document.getElementById('liveStatusText');
-  if (!badge) return;
-  if (mode === 'cloud') {
-    badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
-    badge.textContent = text;
-    if (liveText) liveText.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> 跨裝置雲端同步中';
-  } else {
-    badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30';
-    badge.textContent = text;
-    if (liveText) liveText.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> 本地多分頁模式';
-  }
-}
+const CAST_DATA = [
+  { name: "🌽 健美達人玉米", role: "控制狂丈夫", desc: "水蜜桃的丈夫，外表健壯、熱愛健身，實際上是控制狂。為了把老婆留在身邊，不斷逼水蜜桃吃東西。" },
+  { name: "🍑 水蜜桃", role: "覺醒逃亡者", desc: "玉米的老婆，長期受到控制，暗中計畫逃離玉米，重新找回自由。" },
+  { name: "🥒 青瓜教練", role: "健身房教練／現任丈夫", desc: "協助水蜜桃訓練，後來成為水蜜桃的丈夫。" },
+  { name: "🍓 草莓", role: "求助者／意外捲入者", desc: "後來遇到水蜜桃的求助者，意外捲入玉米的陷阱。" }
+];
 
-function normalizeState(raw) {
-  if (!raw || !Array.isArray(raw.chapters) || raw.chapters.length === 0) {
-    return { chapters: defaultChapters(), blockedCount: 0, updatedAt: Date.now() };
-  }
+const OFFICIAL_SCRIPT = [
+  { title: "第一集：控制狂丈夫（場景一：玉米家中／客廳）", body: "玉米：「老婆！來！今天我特別幫妳準備了大餐！」\n水蜜桃：「老公，我真的吃不下了……」\n玉米：「吃不下？不行！妳是我老婆，我當然要把妳照顧得好好的！」\n水蜜桃：「可是我想出去工作……」\n玉米：「工作？妳出去工作幹嘛？待在家裡陪我就好了！」\n水蜜桃內心：「我一定要想辦法離開這個地方！」" },
+  { title: "第二集：超市求職失敗（場景二：超市）", body: "水蜜桃：「你好，請問你們還有在徵店員嗎？」\n超市店員：「不好意思，我們目前沒有適合妳的職缺。」\n水蜜桃：「連工作都找不到，我到底該怎麼辦……」" },
+  { title: "第三集：神祕的青瓜教練（場景三：健身房）", body: "水蜜桃：「教練！我一定要在一個月內變得足夠強壯，賺夠錢，把玉米關進小黑屋！」\n青瓜：「什麼？！妳老公是玉米？！放心！我會幫助妳！」" },
+  { title: "第四集：玉米發現秘密（場景四：玉米家中）", body: "玉米：「原來妳一直在騙我！從今天開始，妳哪裡都不准去！」" },
+  { title: "第五集：青瓜的營救計畫（場景五～六：健身房／玉米家中）", body: "青瓜潛入制服玉米，水蜜桃與青瓜將玉米關進小黑屋，被迫接受大量食物。" },
+  { title: "第六集：一個月後的復仇（場景七：小黑屋）", body: "玉米臃腫求饒：「我真的知道錯了！」\n水蜜桃：「從今天之後，我們再無瓜葛。」頭也不回離開。" },
+  { title: "第七集：兩年後的幸福生活（場景八：健身房）", body: "兩年後，水蜜桃與青瓜結婚並育有一子，在健身房幸福生活。" },
+  { title: "第八集：草莓的求救（場景九：健身房）", body: "草莓求助想三個月後把玉米關進小黑屋，眾人決定再出手。" },
+  { title: "第九集：玉米的陷阱（場景十：玉米家中）", body: "玉米設局關門，成功囚禁水蜜桃、青瓜與草莓。" },
+  { title: "第十集：最後的救援（場景十一～十二：家中／玉米家中）", body: "兒子報警，警方衝入救出三人並逮捕玉米。" },
+  { title: "最終幕：邪惡的微笑（場景十三：監獄）", body: "玉米在監獄默默鍛鍊，抬頭露出邪惡笑容：「等著吧……我一定會回來的。」（畫面黑屏）" }
+];
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const stateRef = ref(db, ROOM_PATH);
+const localChannel = "BroadcastChannel" in window ? new BroadcastChannel("live-story-chain-sync") : null;
+
+function createInitialState() {
   return {
-    chapters: raw.chapters.map((ch, idx) => ({
-      id: ch.id || idx + 1,
-      title: ch.title || `第${numToChinese(idx + 1)}章`,
-      status: ch.status || 'open',
-      lines: Array.isArray(ch.lines) ? ch.lines : [],
-      aiScenes: Array.isArray(ch.aiScenes) ? ch.aiScenes : null,
-      summary: ch.summary || ''
-    })),
-    blockedCount: Number(raw.blockedCount || 0),
-    updatedAt: Number(raw.updatedAt || Date.now())
+    chapters: [{ id: 1, lines: [], status: "open", summary: "", scenes: null, isFallback: false }],
+    activeChapterIdx: 0,
+    readyChapterId: null,
+    updatedAt: Date.now(),
+    lastEvent: "已連線至同步接力板"
   };
 }
 
-function initSync() {
-  if (isFirebaseConfigured) {
-    try {
-      const app = initializeApp(firebaseConfig);
-      cloudDb = getDatabase(app);
-      roomRef = ref(cloudDb, `rooms/${ROOM_ID}`);
-      setSyncBadge('cloud', `☁️ 雲端房間：${ROOM_ID}`);
+let state = createInitialState();
+let lastSubmitTime = 0;
+let soundEnabled = true;
+let ttsEnabled = true;
+let theaterScenes = [];
+let currentScene = 0;
+let autoPlayTimer = null;
+let isPlaying = true;
+let simTimer = null;
 
-      onValue(roomRef, (snapshot) => {
-        const val = snapshot.val();
-        if (!val) {
-          // 初次建立房間
-          runTransaction(roomRef, (curr) => curr || {
-            chapters: defaultChapters(),
-            blockedCount: 0,
-            updatedAt: Date.now()
-          });
-          return;
-        }
-        const state = normalizeState(val);
-        chapters = state.chapters;
-        blockedCount = state.blockedCount;
-        if (selectedChapterIndex >= chapters.length) {
-          selectedChapterIndex = chapters.length - 1;
-        }
-        chapters.forEach((ch, idx) => {
-          if (ch.status === 'generating' && !activeGenerationTimers.has(ch.id)) {
-            scheduleAIGeneration(idx, 2800);
-          }
-        });
-        renderAll();
-      }, () => {
-        setSyncBadge('local', '⚠️ 雲端連線失敗，已改用本地同步');
-        initLocalMultiTabSync();
-      });
-      return;
-    } catch (e) {
-      console.error('Firebase init error:', e);
-    }
-  }
-
-  setSyncBadge('local', '💻 本地多分頁（填入 Firebase 可跨裝置）');
-  initLocalMultiTabSync();
+function playTone(type = "pop") {
+  if (!soundEnabled) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  const ctx = new AudioCtx();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  if (type === "pop") { osc.frequency.value = 520; gain.gain.value = 0.05; osc.start(); osc.stop(ctx.currentTime + 0.08); }
+  else if (type === "error") { osc.type = "sawtooth"; osc.frequency.value = 190; gain.gain.value = 0.06; osc.start(); osc.stop(ctx.currentTime + 0.16); }
+  else if (type === "ready") { osc.type = "triangle"; osc.frequency.setValueAtTime(587, ctx.currentTime); osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12); gain.gain.value = 0.08; osc.start(); osc.stop(ctx.currentTime + 0.28); }
 }
 
-function broadcastLocalState() {
-  syncVersion++;
-  const snap = {
-    tabId,
-    version: syncVersion,
-    chapters,
-    blockedCount,
-    updatedAt: Date.now()
-  };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
-  } catch (e) {}
-  if (syncChannel) syncChannel.postMessage(snap);
+function validateLine(raw) {
+  const text = raw.trim();
+  if (!text) return { ok: false, msg: "不能送出空白句子！" };
+  if (text.length > 20) return { ok: false, msg: "超過 20 字上限！" };
+  if (/^[\s\p{P}\p{S}]+$/u.test(text)) return { ok: false, msg: "純標點符號已攔截，不計入 20 句額度！" };
+  if (/^\d+$/.test(text)) return { ok: false, msg: "純數字刷屏已攔截，不計入 20 句額度！" };
+  if (/(.)\1{3,}/.test(text)) return { ok: false, msg: "偵測到重複字元刷屏，已退回！" };
+  return { ok: true, value: text };
 }
 
-function applyLocalSnapshot(snap) {
-  if (!snap || snap.tabId === tabId) return;
-  if (typeof snap.version === 'number' && snap.version <= syncVersion) return;
-  syncVersion = snap.version || (syncVersion + 1);
-  const state = normalizeState(snap);
-  chapters = state.chapters;
-  blockedCount = state.blockedCount;
-  if (selectedChapterIndex >= chapters.length) {
-    selectedChapterIndex = chapters.length - 1;
-  }
-  chapters.forEach((ch, idx) => {
-    if (ch.status === 'generating' && !activeGenerationTimers.has(ch.id)) {
-      scheduleAIGeneration(idx, 2800);
-    }
-  });
-  renderAll();
+function isLowPlotQuality(lines) {
+  const joined = lines.join("");
+  return joined.length < 25 || /^[\w\s]+$/.test(joined);
 }
 
-function initLocalMultiTabSync() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      const state = normalizeState(parsed);
-      chapters = state.chapters;
-      blockedCount = state.blockedCount;
-      syncVersion = parsed.version || 0;
-      selectedChapterIndex = Math.max(0, chapters.length - 1);
-    }
-  } catch (e) {}
-
-  if (syncChannel) syncChannel.onmessage = (e) => applyLocalSnapshot(e.data);
-  window.addEventListener('storage', (e) => {
-    if (e.key === STORAGE_KEY && e.newValue) {
-      try {
-        applyLocalSnapshot(JSON.parse(e.newValue));
-      } catch (err) {}
-    }
-  });
-}
-
-// ==================== Web Audio 音效 ====================
-function playTone(freq = 520, duration = 0.14, type = 'triangle') {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + duration);
-  } catch (e) {}
-}
-
-function playFanfare() {
-  playTone(523.25, 0.14);
-  setTimeout(() => playTone(659.25, 0.14), 120);
-  setTimeout(() => playTone(783.99, 0.28), 240);
-}
-
-// ==================== 多層次亂碼過濾 ====================
-function validateInput(text) {
-  const trimmed = text.trim();
-  if (!trimmed) return '內容不能是空白的喔！';
-  if (/^[\s\p{P}\p{S}]+$/u.test(trimmed)) return '偵測到純標點／符號，請輸入有意義的劇情！';
-  if (/^\d+$/.test(trimmed)) return '偵測到純數字刷屏，已自動退回不計入額度！';
-  if (/^(.)\1{2,}$/.test(trimmed)) return '偵測到重複字元刷屏（如：哈哈哈／111），請換句話說！';
-  if (trimmed.length > 20) return '每句限 20 字以內喔！';
-  return null;
-}
-
-// ==================== Toast 通知 ====================
-function showToast(msg, type = 'info') {
-  const el = document.getElementById('toast');
-  const colors = {
-    info: 'bg-slate-900/95 border-yellow-400/50 text-yellow-200',
-    success: 'bg-emerald-950/95 border-emerald-400/60 text-emerald-200',
-    error: 'bg-rose-950/95 border-rose-400/60 text-rose-200'
-  };
-  el.className = `fixed top-20 right-4 z-50 max-w-sm px-4 py-3 rounded-2xl shadow-2xl border text-sm font-bold animate-pop ${colors[type] || colors.info}`;
-  el.textContent = msg;
-  el.classList.remove('hidden');
-  clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
-}
-
-// ==================== 渲染介面 ====================
-function renderAll() {
-  const tabsEl = document.getElementById('chapterTabs');
-  tabsEl.innerHTML = chapters.map((ch, idx) => {
-    const isActive = idx === selectedChapterIndex;
-    const readyClass = ch.status === 'ready' ? 'chapter-ready' : '';
-    const activeClass = isActive ? 'bg-yellow-400 text-slate-950 font-black' : 'bg-white/10 text-slate-200 hover:bg-white/20';
-    const icon = ch.status === 'ready' ? '🎬' : (ch.status === 'generating' ? '⏳' : '✍️');
-    return `
-      <button type="button" onclick="selectChapter(${idx})" class="px-3.5 py-1.5 rounded-xl text-xs border border-white/15 transition flex items-center gap-1.5 ${activeClass} ${readyClass}">
-        <span>${icon}</span> ${ch.title} (${ch.lines.length}/${MAX_LINES})
-      </button>
-    `;
-  }).join('');
-
-  const ch = chapters[selectedChapterIndex];
-  const pct = Math.min(100, Math.round((ch.lines.length / MAX_LINES) * 100));
-  document.getElementById('progressBar').style.width = pct + '%';
-  document.getElementById('progressText').textContent = `${ch.title}：${ch.lines.length} / ${MAX_LINES} 句`;
-
-  const statusEl = document.getElementById('statusText');
-  const badgeEl = document.getElementById('activeChapterBadge');
-  const theaterBanner = document.getElementById('theaterBanner');
-  const genBanner = document.getElementById('generatingBanner');
-
-  if (ch.status === 'open') {
-    statusEl.textContent = '開放全班搶接中…';
-    badgeEl.textContent = '🟢 接收接力中';
-    theaterBanner.classList.add('hidden');
-    genBanner.classList.add('hidden');
-  } else if (ch.status === 'generating') {
-    statusEl.textContent = '已鎖定 · AI 背景生成短片中';
-    badgeEl.textContent = '⏳ AI 順稿合成中';
-    theaterBanner.classList.add('hidden');
-    genBanner.classList.remove('hidden');
-  } else {
-    statusEl.textContent = '已鎖定 · 短片已就緒可播放！';
-    badgeEl.textContent = '🎬 成品已就緒';
-    document.getElementById('theaterBannerTitle').textContent = `${ch.title} AI 八點檔短片已生成完畢！`;
-    theaterBanner.classList.remove('hidden');
-    genBanner.classList.add('hidden');
-  }
-
-  const feed = document.getElementById('storyFeed');
-  if (ch.lines.length === 0) {
-    feed.innerHTML = `<div class="h-full flex flex-col items-center justify-center text-slate-400 text-sm py-12">
-      <div class="text-4xl mb-2">🍿</div>
-      <div>${ch.title} 尚未有句子，快來搶接第一句吧！</div>
-    </div>`;
-  } else {
-    feed.innerHTML = ch.lines.map((item, i) => `
-      <div class="animate-pop rounded-2xl bg-white/5 border border-white/10 px-4 py-3 flex items-start gap-3">
-        <div class="w-7 h-7 rounded-full bg-gradient-to-br from-yellow-400 to-rose-400 text-slate-950 font-black text-xs flex items-center justify-center shrink-0">
-          ${i + 1}
-        </div>
-        <div class="flex-1 min-w-0">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold text-yellow-300">${escapeHtml(item.author)}</span>
-            <span class="text-[10px] text-slate-500">${escapeHtml(item.time)}</span>
-          </div>
-          <p class="text-sm text-white font-medium mt-0.5 break-words">${escapeHtml(item.text)}</p>
-        </div>
-      </div>
-    `).join('');
-    feed.scrollTop = feed.scrollHeight;
-  }
-
-  document.getElementById('blockedCount').textContent = blockedCount;
-}
-
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, (m) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
-}
-
-function selectChapter(idx) {
-  selectedChapterIndex = idx;
-  renderAll();
-}
-
-function fillSample(text) {
-  const input = document.getElementById('storyInput');
-  input.value = text;
-  updateCharCount();
-  input.focus();
-}
-
-function generateRandomLine() {
-  const candidates = RANDOM_LINE_POOL.filter(line => line !== lastRandomLine);
-  const pool = candidates.length ? candidates : RANDOM_LINE_POOL;
-  const picked = pool[Math.floor(Math.random() * pool.length)];
-  lastRandomLine = picked;
-
-  const input = document.getElementById('storyInput');
-  const errEl = document.getElementById('filterError');
-  input.value = picked;
-  errEl.classList.add('hidden');
-  updateCharCount();
-  input.focus();
-  playTone(620, 0.07, 'sine');
-  showToast('🎲 已填入隨機句子，可直接送出或微調！', 'info');
-}
-
-function updateCharCount() {
-  const len = document.getElementById('storyInput').value.length;
-  document.getElementById('charCounter').textContent = `${len} / 20`;
-}
-
-document.getElementById('storyInput').addEventListener('input', updateCharCount);
-
-// ==================== 送出句子與自動切分 ====================
-function submitLine(forcedAuthor = null, forcedText = null) {
-  const input = document.getElementById('storyInput');
-  const errEl = document.getElementById('filterError');
-  const isManual = forcedText === null;
-  const author = forcedAuthor || (document.getElementById('nicknameInput').value.trim() || '吃瓜同學');
-  const text = isManual ? input.value : forcedText;
-
-  if (isManual && cooldownActive) {
-    showToast('⚡ 1 秒防連點保護中，請稍候一下！', 'error');
-    return;
-  }
-
-  const validationErr = validateInput(text);
-  if (validationErr) {
-    if (isManual) {
-      if (roomRef) {
-        runTransaction(roomRef, (curr) => {
-          const s = normalizeState(curr);
-          s.blockedCount += 1;
-          s.updatedAt = Date.now();
-          return s;
-        });
-      } else {
-        blockedCount++;
-        broadcastLocalState();
-        renderAll();
-      }
-      errEl.textContent = '🛡️ ' + validationErr;
-      errEl.classList.remove('hidden');
-      input.classList.add('animate-shake');
-      setTimeout(() => input.classList.remove('animate-shake'), 380);
-      playTone(180, 0.18, 'sawtooth');
-    }
-    return;
-  }
-
-  errEl.classList.add('hidden');
-  if (isManual) {
-    input.value = '';
-    updateCharCount();
-    startCooldown();
-  }
-
-  const newEntry = {
-    author: author.trim(),
-    text: text.trim(),
-    time: new Date().toTimeString().slice(0, 8)
-  };
-
-  if (roomRef) {
-    let triggeredChIdx = -1;
-    let triggeredChTitle = '';
-    let nextTitle = '';
-
-    runTransaction(roomRef, (curr) => {
-      const s = normalizeState(curr);
-      const openIdx = s.chapters.findIndex(c => c.status === 'open');
-      if (openIdx === -1) return s;
-
-      const target = s.chapters[openIdx];
-      target.lines.push(newEntry);
-
-      if (target.lines.length >= MAX_LINES) {
-        target.status = 'generating';
-        const nextId = s.chapters.length + 1;
-        nextTitle = `第${numToChinese(nextId)}章`;
-        s.chapters.push({
-          id: nextId,
-          title: nextTitle,
-          status: 'open',
-          lines: [],
-          aiScenes: null,
-          summary: ''
-        });
-        triggeredChIdx = openIdx;
-        triggeredChTitle = target.title;
-      }
-
-      s.updatedAt = Date.now();
-      return s;
-    }).then(() => {
-      playTone(480 + Math.random() * 160, 0.08);
-      if (triggeredChIdx >= 0) {
-        showToast(`🎉 ${triggeredChTitle} 已集滿 20 句！AI 正在背景合成短片，並已開啟${nextTitle}！`, 'success');
-        scheduleAIGeneration(triggeredChIdx, 2800);
-      }
-    });
-    return;
-  }
-
-  // 本地備援模式
-  const openIdx = chapters.findIndex(c => c.status === 'open');
-  if (openIdx === -1) return;
-  const targetChapter = chapters[openIdx];
-  targetChapter.lines.push(newEntry);
-  playTone(480 + targetChapter.lines.length * 14, 0.08);
-
-  if (targetChapter.lines.length >= MAX_LINES) {
-    targetChapter.status = 'generating';
-    const nextId = chapters.length + 1;
-    chapters.push({
-      id: nextId,
-      title: `第${numToChinese(nextId)}章`,
-      status: 'open',
-      lines: [],
-      aiScenes: null,
-      summary: ''
-    });
-    showToast(`🎉 ${targetChapter.title} 已集滿 20 句！AI 正在背景合成短片，並已開啟第${numToChinese(nextId)}章！`, 'success');
-    scheduleAIGeneration(openIdx, 2800);
-  }
-
-  broadcastLocalState();
-  renderAll();
-}
-
-function startCooldown() {
-  cooldownActive = true;
-  const label = document.getElementById('cooldownLabel');
-  const btn = document.getElementById('submitBtn');
-  label.textContent = '冷卻 1s';
-  label.classList.replace('text-emerald-300', 'text-yellow-300');
-  btn.disabled = true;
-  btn.classList.add('opacity-60');
-  setTimeout(() => {
-    cooldownActive = false;
-    label.textContent = '就緒';
-    label.classList.replace('text-yellow-300', 'text-emerald-300');
-    btn.disabled = false;
-    btn.classList.remove('opacity-60');
-  }, 1000);
-}
-
-function numToChinese(n) {
-  const map = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-  return map[n] || String(n);
-}
-
-// ==================== 模擬 AI 順稿與四幕生成 ====================
-function buildAIScenes(lines) {
-  const pick = (start, end, fallback) => lines.slice(start, end).join('，') || fallback;
+function buildAIScenes(ch) {
+  if (ch.isFallback || isLowPlotQuality(ch.lines)) return FALLBACK_EASTER_EGG_SCENES;
+  const l = ch.lines;
+  const pick = (i, fallback) => l[i] || fallback;
   return [
-    {
-      act: '【起】控制狂與大餐危機',
-      text: `八點檔風雲再起！${pick(0, 5, '健美達人玉米逼水蜜桃吃下十碗大餐，控制慾全面爆發！')}`,
-      emoji: '🌽🍑🍽️',
-      bg: 'from-yellow-900 via-amber-950 to-slate-950'
-    },
-    {
-      act: '【承】健身房秘密特訓',
-      text: `為了奪回自由，情節神展開：${pick(5, 10, '水蜜桃在青瓜教練的特訓下突破極限，誓言反擊！')}`,
-      emoji: '🥒💪🏋️',
-      bg: 'from-emerald-900 via-teal-950 to-slate-950'
-    },
-    {
-      act: '【轉】小黑屋與陷阱反轉',
-      text: `高潮迭起、誰也沒想到：${pick(10, 15, '草莓急忙求救，眾人與玉米展開驚心動魄的小黑屋對決！')}`,
-      emoji: '🍓⚡🚪',
-      bg: 'from-rose-900 via-red-950 to-slate-950'
-    },
-    {
-      act: '【合】神秘微笑的懸念',
-      text: `最終迎來荒誕結局：${pick(15, 20, '警方及時救援，然而玉米在監獄中露出了邪惡的微笑……全劇終？')}`,
-      emoji: '🚔😈✨',
-      bg: 'from-indigo-900 via-purple-950 to-slate-950'
-    }
+    { act: "起・控制狂風暴", color: "#ffd43b", accent: "#ff7597", label: "🌽 玉米大餐突襲", text: `玉米端出滿桌大餐，全班接力「${pick(0, "吃飯")}」與「${pick(3, "反抗")}」，客廳瞬間炸鍋！` },
+    { act: "承・健身房覺醒", color: "#40c057", accent: "#ffd43b", label: "🥒 青瓜特訓登場", text: `水蜜桃衝進健身房，「${pick(7, "練深蹲")}」後竟演變成「${pick(10, "神逆轉")}」。` },
+    { act: "轉・草莓陷阱混戰", color: "#fa5252", accent: "#ff7597", label: "🍓 警報大響", text: `草莓求助卻捲入風暴，「${pick(14, "設陷阱")}」搭配「${pick(16, "報警")}」讓全場笑翻。` },
+    { act: "合・監獄伏筆", color: "#b197fc", accent: "#ffd43b", label: "😈 黑屏前最後一眼", text: `最終收尾「${pick(l.length - 1, "未完待續")}」——玉米在監獄裡露出邪惡微笑。` }
   ];
 }
 
-function scheduleAIGeneration(chIdx, delayMs = 2800) {
-  const ch = chapters[chIdx];
-  if (!ch || activeGenerationTimers.has(ch.id)) return;
-
-  const timerId = setTimeout(() => {
-    activeGenerationTimers.delete(ch.id);
-
-    if (roomRef) {
-      runTransaction(roomRef, (curr) => {
-        const s = normalizeState(curr);
-        const target = s.chapters[chIdx];
-        if (!target || target.status === 'ready') return s;
-        target.aiScenes = buildAIScenes(target.lines.map(l => l.text));
-        target.status = 'ready';
-        s.updatedAt = Date.now();
-        return s;
-      }).then(() => {
-        playFanfare();
-        showToast(`✨ ${ch.title} AI 故事短片已生成完畢！點擊發光分頁立即播放！`, 'success');
-      });
-      return;
-    }
-
-    const target = chapters[chIdx];
-    if (!target || target.status === 'ready') return;
-    target.aiScenes = buildAIScenes(target.lines.map(l => l.text));
-    target.status = 'ready';
-    playFanfare();
-    showToast(`✨ ${target.title} AI 故事短片已生成完畢！點擊發光分頁立即播放！`, 'success');
-    broadcastLocalState();
-    renderAll();
-  }, delayMs);
-
-  activeGenerationTimers.set(ch.id, timerId);
-}
-
-// ==================== 模擬 80 位同學搶接 ====================
-let rushRunning = false;
-function simulateClassRush() {
-  if (rushRunning) return;
-  rushRunning = true;
-  const btn = document.getElementById('rushBtn');
-  btn.disabled = true;
-  btn.classList.add('opacity-60');
-
-  const openIdx = chapters.findIndex(c => c.status === 'open');
-  const remaining = Math.max(0, MAX_LINES - chapters[openIdx].lines.length);
-  let count = 0;
-
-  const timer = setInterval(() => {
-    if (count >= remaining) {
-      clearInterval(timer);
-      rushRunning = false;
-      btn.disabled = false;
-      btn.classList.remove('opacity-60');
-      return;
-    }
-    const pair = RUSH_POOL[count % RUSH_POOL.length];
-    submitLine(pair[0], pair[1]);
-    count++;
-  }, 190);
-}
-
-// ==================== 沉浸式劇場播放器 ====================
-function openTheater(chIdx) {
-  const ch = chapters[chIdx];
-  if (!ch || ch.status !== 'ready') return;
-  theaterSlides = ch.aiScenes;
-  currentSlideIdx = 0;
-  document.getElementById('theaterTitle').textContent = `《健美達人玉米：老婆逃亡計畫》— ${ch.title}`;
-  document.getElementById('theaterModal').classList.remove('hidden');
-  renderTheaterSlide();
-}
-
-function closeTheater() {
-  document.getElementById('theaterModal').classList.add('hidden');
-  clearInterval(typewriterTimer);
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-}
-
-function renderTheaterSlide() {
-  const slide = theaterSlides[currentSlideIdx];
-  document.getElementById('theaterActLabel').textContent = slide.act;
-  document.getElementById('theaterSlideCounter').textContent = `${currentSlideIdx + 1} / ${theaterSlides.length}`;
-
-  document.getElementById('theaterSceneArt').innerHTML = `
-    <div class="w-full h-full bg-gradient-to-br ${slide.bg} flex flex-col items-center justify-center ken-burns p-6 text-center">
-      <div class="text-7xl sm:text-8xl mb-4 drop-shadow-2xl">${slide.emoji}</div>
-      <div class="px-4 py-1.5 rounded-full bg-black/40 border border-yellow-400/30 text-yellow-300 text-xs font-black tracking-widest">
-        AI 視覺插畫 · 運鏡轉場中
-      </div>
-    </div>
+function renderSVG(scene) {
+  return `
+    <svg viewBox="0 0 800 330" xmlns="http://www.w3.org/2000/svg">
+      <defs><radialGradient id="glow" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="${scene.color}" stop-opacity="0.35"/><stop offset="100%" stop-color="#0a0610" stop-opacity="0.95"/></radialGradient></defs>
+      <rect width="800" height="330" fill="url(#glow)"/>
+      <circle cx="170" cy="165" r="78" fill="${scene.color}" opacity="0.22"/>
+      <circle cx="630" cy="165" r="78" fill="${scene.accent}" opacity="0.22"/>
+      <text x="400" y="155" text-anchor="middle" fill="#ffffff" font-size="44" font-weight="800">${scene.label}</text>
+      <text x="400" y="205" text-anchor="middle" fill="${scene.color}" font-size="22">${scene.act}</text>
+    </svg>
   `;
+}
 
-  document.getElementById('theaterDots').innerHTML = theaterSlides.map((_, i) => `
-    <button type="button" onclick="window.__goSlide(${i})" class="w-2.5 h-2.5 rounded-full transition ${i === currentSlideIdx ? 'bg-yellow-400 w-6' : 'bg-white/30'}"></button>
-  `).join('');
+const chapterTitle = document.getElementById("chapterTitle");
+const progressText = document.getElementById("progressText");
+const progressFill = document.getElementById("progressFill");
+const aiStatusText = document.getElementById("aiStatusText");
+const cooldownStatus = document.getElementById("cooldownStatus");
+const chapterTabs = document.getElementById("chapterTabs");
+const storyFeed = document.getElementById("storyFeed");
+const lineInput = document.getElementById("lineInput");
+const charCount = document.getElementById("charCount");
+const toast = document.getElementById("toast");
+const chapterBannerEl = document.getElementById("chapterBanner");
 
-  const subEl = document.getElementById('theaterSubtitle');
-  subEl.textContent = '';
-  clearInterval(typewriterTimer);
-  let i = 0;
-  typewriterTimer = setInterval(() => {
-    subEl.textContent += slide.text.charAt(i);
-    i++;
-    if (i >= slide.text.length) clearInterval(typewriterTimer);
-  }, 45);
+function showToast(msg, type = "info") {
+  if (toast) toast.textContent = msg;
+  if (aiStatusText) aiStatusText.textContent = `狀態：${msg}`;
+  if (type === "error") playTone("error");
+  else if (type === "ready") playTone("ready");
+}
 
-  if (ttsEnabled && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(slide.text);
-    utter.lang = 'zh-TW';
-    utter.rate = 1.08;
-    window.speechSynthesis.speak(utter);
+function renderChapterBanner() {
+  if (!chapterBannerEl) return;
+  const readyCh = state.chapters.find((c) => c.id === state.readyChapterId && c.status === "ready");
+  if (!readyCh) {
+    chapterBannerEl.classList.add("hidden");
+    chapterBannerEl.innerHTML = "";
+    return;
+  }
+  chapterBannerEl.classList.remove("hidden");
+  chapterBannerEl.innerHTML = `
+    <span>🎬 提示：第 ${readyCh.id} 章已滿 20 句並完成 AI 順稿，現場可直接播放！</span>
+    <button type="button" id="bannerPlayBtn" class="btn btn-accent btn-sm">▶ 立即播放第 ${readyCh.id} 章</button>
+  `;
+  const playBtn = document.getElementById("bannerPlayBtn");
+  if (playBtn) playBtn.onclick = () => openTheater(readyCh);
+}
+
+function render() {
+  const ch = state.chapters[state.activeChapterIdx] || state.chapters[0];
+  const statusLabel = ch.status === "open" ? "接力中" : ch.status === "generating" ? "AI 順稿生成中" : "已完成可播放";
+  if (chapterTitle) chapterTitle.textContent = `第 ${ch.id} 章：${statusLabel}`;
+  if (progressText) progressText.textContent = `${ch.lines.length} / ${MAX_LINES} 句`;
+  if (progressFill) progressFill.style.width = `${(ch.lines.length / MAX_LINES) * 100}%`;
+
+  if (chapterTabs) {
+    chapterTabs.innerHTML = "";
+    state.chapters.forEach((c, idx) => {
+      const btn = document.createElement("button");
+      btn.className = `tab ${idx === state.activeChapterIdx ? "active" : ""} ${c.status}`;
+      if (c.status === "ready") btn.textContent = `▶ 第 ${c.id} 章（播放劇場）`;
+      else if (c.status === "generating") btn.textContent = `⚙️ 第 ${c.id} 章（AI 生成中）`;
+      else btn.textContent = `第 ${c.id} 章 (${c.lines.length}/20)`;
+      btn.onclick = () => {
+        state.activeChapterIdx = idx;
+        if (c.status === "ready") openTheater(c);
+        render();
+      };
+      chapterTabs.appendChild(btn);
+    });
+  }
+
+  const prevSummary = state.activeChapterIdx > 0 ? state.chapters[state.activeChapterIdx - 1].summary : "";
+  const seedHtml = `
+    <div class="seed"><strong>【故事開頭】</strong>${SEED_TEXT}</div>
+    ${prevSummary ? `<div class="summary-box"><strong>【前情提要】</strong>${prevSummary}</div>` : ""}
+  `;
+  const linesHtml = (ch.lines || [])
+    .map((line, i) => `<div class="msg"><div><span class="idx">#${i + 1}</span>${line}</div><span class="author">同學 #${((i * 7 + 13) % 80) + 1}</span></div>`)
+    .join("");
+  if (storyFeed) {
+    storyFeed.innerHTML = seedHtml + linesHtml;
+    storyFeed.scrollTop = storyFeed.scrollHeight;
+  }
+  renderChapterBanner();
+}
+
+function applyRemoteState(remote) {
+  if (!remote || !Array.isArray(remote.chapters) || remote.chapters.length === 0) return;
+  const prevReady = state.readyChapterId;
+  state = {
+    chapters: remote.chapters.map((c) => ({ ...c, lines: Array.isArray(c.lines) ? c.lines : [] })),
+    activeChapterIdx: Math.min(remote.activeChapterIdx ?? remote.chapters.length - 1, remote.chapters.length - 1),
+    readyChapterId: remote.readyChapterId ?? null,
+    updatedAt: remote.updatedAt || Date.now(),
+    lastEvent: remote.lastEvent || ""
+  };
+  if (state.readyChapterId && state.readyChapterId !== prevReady) {
+    showToast(`🎬 第 ${state.readyChapterId} 章劇場生成完畢！點擊上方提示橫幅或發光標籤即可播放。`, "ready");
+  } else if (state.lastEvent && aiStatusText) {
+    aiStatusText.textContent = `狀態：${state.lastEvent}`;
+  }
+  render();
+}
+
+async function mutateState(mutator) {
+  await runTransaction(stateRef, (current) => {
+    const base = current && Array.isArray(current.chapters) ? current : createInitialState();
+    const copy = JSON.parse(JSON.stringify(base));
+    copy.chapters = copy.chapters.map((c) => ({ ...c, lines: Array.isArray(c.lines) ? c.lines : [] }));
+    const result = mutator(copy);
+    if (result === false) return;
+    copy.updatedAt = Date.now();
+    return copy;
+  });
+}
+
+function scheduleChapterFinalize(chapterId) {
+  setTimeout(async () => {
+    await mutateState((draft) => {
+      const target = draft.chapters.find((c) => c.id === chapterId);
+      if (!target || target.status !== "generating") return false;
+      target.status = "ready";
+      target.scenes = buildAIScenes(target);
+      target.summary = target.isFallback
+        ? "上一章觸發保底彩蛋劇本，玉米在監獄中默默練起肌肉。"
+        : `共 20 句接力完成，以「${target.lines[target.lines.length - 1]}」留下懸念。`;
+      draft.readyChapterId = chapterId;
+      draft.lastEvent = `第 ${chapterId} 章 AI 劇場已就緒！`;
+    });
+  }, 1400);
+}
+
+async function submitLine(raw, { bypassCooldown = false, forceFallback = false } = {}) {
+  const now = Date.now();
+  if (!bypassCooldown && now - lastSubmitTime < COOLDOWN_MS) {
+    showToast("⏳ 1 秒防連點生效中，請稍候再搶接！", "error");
+    return;
+  }
+  const check = validateLine(raw);
+  if (!check.ok) {
+    showToast(`🚫 ${check.msg}`, "error");
+    return;
+  }
+  lastSubmitTime = now;
+  if (cooldownStatus) cooldownStatus.textContent = "冷卻：1 秒保護中";
+  setTimeout(() => { if (cooldownStatus) cooldownStatus.textContent = "冷卻：就緒"; }, COOLDOWN_MS);
+
+  let triggeredChapterId = null;
+
+  await mutateState((draft) => {
+    const openCh = draft.chapters[draft.chapters.length - 1];
+    if (openCh.lines.length >= MAX_LINES) return false;
+    openCh.lines.push(check.value);
+    if (forceFallback) openCh.isFallback = true;
+    draft.lastEvent = `最新接力：「${check.value}」`;
+
+    if (openCh.lines.length >= MAX_LINES) {
+      openCh.status = "generating";
+      triggeredChapterId = openCh.id;
+      const nextId = openCh.id + 1;
+      draft.chapters.push({ id: nextId, lines: [], status: "open", summary: "", scenes: null, isFallback: false });
+      draft.activeChapterIdx = draft.chapters.length - 1;
+      draft.lastEvent = `第 ${openCh.id} 章已滿 20 句，背景 AI 順稿中，已開啟第 ${nextId} 章！`;
+    }
+  });
+
+  localChannel?.postMessage(state);
+  playTone("pop");
+  if (triggeredChapterId !== null) {
+    showToast(`✨ 第 ${triggeredChapterId} 章已滿 20 句，鎖定並觸發 AI 腦補，開啟第 ${triggeredChapterId + 1} 章！`);
+    scheduleChapterFinalize(triggeredChapterId);
   }
 }
 
-function nextSlide() {
-  currentSlideIdx = (currentSlideIdx + 1) % theaterSlides.length;
-  renderTheaterSlide();
+function startSync() {
+  const onlineBadge = document.getElementById("onlineBadge");
+  if (onlineBadge) onlineBadge.textContent = "🌐 雲端即時同步中";
+  onValue(
+    stateRef,
+    (snap) => {
+      const val = snap.val();
+      if (val) {
+        applyRemoteState(val);
+      } else {
+        const init = createInitialState();
+        set(stateRef, init);
+        applyRemoteState(init);
+      }
+    },
+    (err) => {
+      showToast(`⚠️ Firebase 同步失敗：${err.message}`, "error");
+      render();
+    }
+  );
+  localChannel?.addEventListener("message", (ev) => applyRemoteState(ev.data));
 }
 
-function prevSlide() {
-  currentSlideIdx = (currentSlideIdx - 1 + theaterSlides.length) % theaterSlides.length;
-  renderTheaterSlide();
-}
-
-function toggleTTS() {
-  ttsEnabled = !ttsEnabled;
-  document.getElementById('ttsBtn').textContent = ttsEnabled ? '🔊 旁白：開' : '🔇 旁白：關';
-  if (!ttsEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
-}
-
-// ==================== Modal 與 QR Code 初始化 ====================
-function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
-function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
-
-function initQrCode() {
-  const shareUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(ROOM_ID)}`;
-  document.getElementById('shareUrlText').textContent = shareUrl;
-  document.getElementById('qrCodeImage').src =
-    `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(shareUrl)}`;
-}
-
-// 掛載全域函式供 HTML onclick 使用
-Object.assign(window, {
-  openModal,
-  closeModal,
-  simulateClassRush,
-  selectChapter,
-  fillSample,
-  generateRandomLine,
-  submitLine,
-  openTheater,
-  closeTheater,
-  nextSlide,
-  prevSlide,
-  toggleTTS,
-  __goSlide: (i) => { currentSlideIdx = i; renderTheaterSlide(); }
+lineInput?.addEventListener("input", () => {
+  if (charCount) charCount.textContent = `${lineInput.value.length}/20`;
 });
 
-document.getElementById('officialScriptContent').innerHTML = OFFICIAL_SCRIPT.map(item => `
-  <div class="rounded-2xl bg-white/5 border border-white/10 p-4">
-    <div class="font-black text-yellow-300 mb-1">${item.ep}</div>
-    <p class="text-slate-200 text-xs sm:text-sm">${item.text}</p>
-  </div>
-`).join('');
+document.getElementById("storyForm")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  submitLine(lineInput.value);
+  lineInput.value = "";
+  if (charCount) charCount.textContent = "0/20";
+});
 
-initQrCode();
-initSync();
-renderAll();
+document.getElementById("btnRandomLine")?.addEventListener("click", () => {
+  if (!lineInput) return;
+  const current = lineInput.value.trim();
+  const candidates = RANDOM_LINE_POOL.filter((item) => item !== current);
+  const picked = candidates[Math.floor(Math.random() * candidates.length)] || RANDOM_LINE_POOL[0];
+  lineInput.value = picked.slice(0, 20);
+  if (charCount) charCount.textContent = `${lineInput.value.length}/20`;
+  lineInput.focus();
+  showToast(`🎲 已隨機出一句：「${lineInput.value}」，按「送出接力」即可搶接！`);
+});
+
+document.getElementById("btnSim")?.addEventListener("click", () => {
+  if (simTimer) clearInterval(simTimer);
+  let sent = 0;
+  simTimer = setInterval(() => {
+    const line = RANDOM_LINE_POOL[Math.floor(Math.random() * RANDOM_LINE_POOL.length)];
+    submitLine(line, { bypassCooldown: true });
+    sent++;
+    if (sent >= 20) { clearInterval(simTimer); simTimer = null; }
+  }, 140);
+});
+
+document.getElementById("btnFallbackDemo")?.addEventListener("click", async () => {
+  for (let i = 0; i < MAX_LINES; i++) {
+    await submitLine("aa", { bypassCooldown: true, forceFallback: true });
+  }
+});
+
+document.getElementById("btnReset")?.addEventListener("click", async () => {
+  if (simTimer) clearInterval(simTimer);
+  const fresh = createInitialState();
+  fresh.lastEvent = "已重置所有章節與接力紀錄。";
+  await set(stateRef, fresh);
+  localChannel?.postMessage(fresh);
+  applyRemoteState(fresh);
+  showToast("已重置所有章節與接力紀錄。");
+});
+
+const theaterModal = document.getElementById("theaterModal");
+const theaterVisual = document.getElementById("theaterVisual");
+const theaterActTitle = document.getElementById("theaterActTitle");
+const theaterSubtitle = document.getElementById("theaterSubtitle");
+const sceneIndicator = document.getElementById("sceneIndicator");
+const playPauseBtn = document.getElementById("playPauseTheater");
+
+function openTheater(ch) {
+  theaterScenes = ch.scenes || buildAIScenes(ch);
+  currentScene = 0;
+  isPlaying = true;
+  if (playPauseBtn) playPauseBtn.textContent = "⏸ 暫停";
+  const labelEl = document.getElementById("theaterChapterLabel");
+  if (labelEl) labelEl.textContent = `第 ${ch.id} 章 AI 故事劇場`;
+  theaterModal?.classList.remove("hidden");
+  showScene(true);
+  startAutoPlay();
+}
+
+function showScene(speak = false) {
+  const sc = theaterScenes[currentScene];
+  if (theaterVisual) theaterVisual.innerHTML = renderSVG(sc);
+  if (theaterActTitle) theaterActTitle.textContent = sc.act;
+  if (theaterSubtitle) theaterSubtitle.textContent = sc.text;
+  if (sceneIndicator) sceneIndicator.textContent = `${currentScene + 1} / ${theaterScenes.length}`;
+  if (speak && ttsEnabled && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(sc.text);
+    u.lang = "zh-TW";
+    window.speechSynthesis.speak(u);
+  }
+}
+
+function startAutoPlay() {
+  clearInterval(autoPlayTimer);
+  autoPlayTimer = setInterval(() => {
+    if (!isPlaying) return;
+    if (currentScene < theaterScenes.length - 1) { currentScene++; showScene(true); }
+    else { isPlaying = false; if (playPauseBtn) playPauseBtn.textContent = "▶ 重播"; }
+  }, 4500);
+}
+
+if (playPauseBtn) {
+  playPauseBtn.onclick = () => {
+    if (currentScene >= theaterScenes.length - 1 && !isPlaying) { currentScene = 0; showScene(true); }
+    isPlaying = !isPlaying;
+    playPauseBtn.textContent = isPlaying ? "⏸ 暫停" : "▶ 播放";
+  };
+}
+document.getElementById("prevScene")?.addEventListener("click", () => { if (currentScene > 0) { currentScene--; showScene(true); } });
+document.getElementById("nextScene")?.addEventListener("click", () => { if (currentScene < theaterScenes.length - 1) { currentScene++; showScene(true); } });
+document.getElementById("toggleTTS")?.addEventListener("click", (e) => {
+  ttsEnabled = !ttsEnabled;
+  e.target.textContent = ttsEnabled ? "🔊 旁白：開" : "🔇 旁白：關";
+  if (!ttsEnabled && "speechSynthesis" in window) window.speechSynthesis.cancel();
+});
+document.getElementById("closeTheater")?.addEventListener("click", () => {
+  clearInterval(autoPlayTimer);
+  theaterModal?.classList.add("hidden");
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+});
+document.getElementById("soundBadge")?.addEventListener("click", (e) => {
+  soundEnabled = !soundEnabled;
+  e.target.textContent = soundEnabled ? "🎵 音效：開" : "🔇 音效：關";
+});
+
+const infoModal = document.getElementById("infoModal");
+const infoTitle = document.getElementById("infoTitle");
+const infoBody = document.getElementById("infoBody");
+function openInfo(title, html) { if (infoTitle) infoTitle.textContent = title; if (infoBody) infoBody.innerHTML = html; infoModal?.classList.remove("hidden"); }
+document.getElementById("closeInfo")?.addEventListener("click", () => infoModal?.classList.add("hidden"));
+document.getElementById("btnCast")?.addEventListener("click", () => {
+  openInfo("角色設定集", `<div class="cast-grid">${CAST_DATA.map((c) => `<div class="cast-card"><h3>${c.name}</h3><div><strong>${c.role}</strong></div><p>${c.desc}</p></div>`).join("")}</div>`);
+});
+document.getElementById("btnScript")?.addEventListener("click", () => {
+  openInfo("完整官方劇本（第一集 ～ 最終幕）", OFFICIAL_SCRIPT.map((ep) => `<div class="ep-item"><h3>${ep.title}</h3><pre>${ep.body}</pre></div>`).join(""));
+});
+document.getElementById("btnQR")?.addEventListener("click", () => {
+  const url = encodeURIComponent(window.location.href);
+  openInfo("手機掃描 QR Code 連線", `<div style="text-align:center"><img src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${url}" alt="QR Code" style="border-radius:14px;background:#fff;padding:10px"/><p style="color:#b9a8d6;margin-top:12px">部署至 GitHub Pages 後，全班手機掃碼即可加入接力。</p></div>`);
+});
+
+startSync();
